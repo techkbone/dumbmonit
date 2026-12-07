@@ -58,19 +58,18 @@ pub fn device_samples(raw: &[Value], ts_ms: i64) -> Vec<Sample> {
             out.push(label(gauge("unifi_device_overheating", f64::from(u8::from(hot)), ts_ms)));
         }
         if let Some(budget) = num(entry.get("total_max_power")).filter(|b| *b > 0.0) {
-            let used: f64 = entry
-                .get("port_table")
-                .and_then(Value::as_array)
-                .map(|ports| {
-                    ports
-                        .iter()
-                        .filter(|p| p.get("poe_enable").and_then(Value::as_bool) == Some(true))
-                        .filter_map(|p| num(p.get("poe_power")))
-                        .sum()
-                })
-                .unwrap_or(0.0);
             out.push(label(gauge("unifi_device_poe_budget_watts", budget, ts_ms)));
-            out.push(label(gauge("unifi_device_poe_used_watts", used, ts_ms)));
+            if let Some(ports) = entry.get("port_table").and_then(Value::as_array) {
+                // Sans puissance mesurée sur un port PoE actif, rien ne permet de conclure à 0 W.
+                let used = ports
+                    .iter()
+                    .filter(|p| p.get("poe_enable").and_then(Value::as_bool) == Some(true))
+                    .filter_map(|p| num(p.get("poe_power")).filter(|power| power.is_finite()))
+                    .reduce(|a, b| a + b);
+                if let Some(used) = used {
+                    out.push(label(gauge("unifi_device_poe_used_watts", used, ts_ms)));
+                }
+            }
         }
         let radios = entry.get("radio_table_stats").and_then(Value::as_array);
         for radio in radios.into_iter().flatten() {
@@ -138,6 +137,24 @@ mod tests {
 
     fn find<'a>(samples: &'a [Sample], metric: &str) -> Option<&'a Sample> {
         samples.iter().find(|s| s.metric == metric)
+    }
+
+    #[test]
+    fn commutateur_sans_mesure_de_puissance() {
+        let mut switch = json!({"mac": "74:83:c2:00:00:10", "type": "usw", "state": 1,
+                                "adopted": true, "total_max_power": 95});
+        for table in [None, Some(json!([])), Some(json!([{"poe_enable": true, "poe_power": "?"}]))]
+        {
+            if let Some(table) = table {
+                switch["port_table"] = table;
+            }
+            let samples = device_samples(std::slice::from_ref(&switch), 0);
+            assert_eq!(find(&samples, "unifi_device_poe_budget_watts").unwrap().value, 95.0);
+            assert!(find(&samples, "unifi_device_poe_used_watts").is_none());
+        }
+        switch["port_table"] = json!([{"poe_enable": true, "poe_power": "0.0"}]);
+        let samples = device_samples(&[switch], 0);
+        assert_eq!(find(&samples, "unifi_device_poe_used_watts").unwrap().value, 0.0);
     }
 
     #[test]

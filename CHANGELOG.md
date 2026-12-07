@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- **Unraid parity checks.** A completed check reports its result only when the error count is readable. A failed check still reports failure.
+- **Unraid array status.** A missing or unreadable array state no longer triggers a false stopped-array alert.
+- **AdGuard Home TLS.** Certificate validity is omitted when the server supplies none of its certificate, key or pair checks.
+- **UniFi PoE.** A switch with a known power budget reports consumption only when at least one enabled PoE port supplies a power reading.
+
 ## 0.24.0 — 2026-12-03
 
 ### Added
