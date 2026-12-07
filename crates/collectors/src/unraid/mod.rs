@@ -409,14 +409,18 @@ fn parity(check: &Value, ts_ms: i64, out: &mut Vec<Sample>) {
     if status == "NEVER_RUN" {
         return;
     }
-    let errors = number(check.get("errors")).unwrap_or(0.0);
-    out.push(g("unraid_parity_check_errors", errors));
-    // Seul un contrôle terminé dit quelque chose de la parité : annulé, il ne
-    // prouve rien dans un sens ni dans l'autre.
-    match status {
-        "COMPLETED" => out.push(flag("unraid_parity_check_ok", errors == 0.0, ts_ms)),
-        "FAILED" => out.push(flag("unraid_parity_check_ok", false, ts_ms)),
-        _ => {}
+    // Sans nombre d'erreurs lisible, ni compteur ni verdict : un « 0 erreur »
+    // supposé ferait passer pour sain un contrôle dont on ne sait rien.
+    if let Some(errors) = number(check.get("errors")).filter(|n| *n >= 0.0) {
+        out.push(g("unraid_parity_check_errors", errors));
+        // Seul un contrôle terminé dit quelque chose de la parité : annulé, il ne
+        // prouve rien dans un sens ni dans l'autre.
+        if status == "COMPLETED" {
+            out.push(flag("unraid_parity_check_ok", errors == 0.0, ts_ms));
+        }
+    }
+    if status == "FAILED" {
+        out.push(flag("unraid_parity_check_ok", false, ts_ms));
     }
     if let Some(age) = check.get("date").and_then(Value::as_str).and_then(|d| age_seconds(d, ts_ms))
     {
@@ -613,6 +617,21 @@ mod tests {
         let mut out = Vec::new();
         system(&json!({"metrics": {"memory": {"total": "0", "available": "0"}}}), NOW, &mut out);
         assert!(out.is_empty(), "{out:?}");
+    }
+
+    #[test]
+    fn parite_sans_mesure_des_erreurs() {
+        for check in [json!({"status": "COMPLETED"}), json!({"status": "COMPLETED", "errors": "?"})]
+        {
+            let mut out = Vec::new();
+            parity(&check, NOW, &mut out);
+            assert!(find(&out, "unraid_parity_check_errors", &[]).is_none());
+            assert!(find(&out, "unraid_parity_check_ok", &[]).is_none());
+        }
+        let mut out = Vec::new();
+        parity(&json!({"status": "FAILED"}), NOW, &mut out);
+        assert_eq!(value(&out, "unraid_parity_check_ok", &[]), 0.0);
+        assert!(find(&out, "unraid_parity_check_errors", &[]).is_none());
     }
 
     #[test]
