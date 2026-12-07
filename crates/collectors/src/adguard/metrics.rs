@@ -322,9 +322,11 @@ pub fn tls_samples(status: &TlsStatus, now: DateTime<Utc>, ts_ms: i64) -> Vec<Sa
     }
     // La chaîne (`valid_chain`) n'entre pas dans le verdict : un certificat
     // autosigné d'un réseau privé est légitime.
-    let valid =
-        [status.valid_cert, status.valid_key, status.valid_pair].into_iter().flatten().all(|ok| ok);
-    let mut out = vec![gauge("adguard_tls_valid", flag(valid), ts_ms)];
+    let mut out = Vec::new();
+    let checks = [status.valid_cert, status.valid_key, status.valid_pair];
+    if let Some(valid) = checks.into_iter().flatten().reduce(|a, b| a && b) {
+        out.push(gauge("adguard_tls_valid", flag(valid), ts_ms));
+    }
     let expiry = status
         .not_after
         .as_deref()
@@ -509,6 +511,16 @@ mod tests {
         assert_eq!(upstream_sample("1.1.1.1", Some("OK"), 0).value, 1.0);
         assert_eq!(upstream_sample("1.1.1.1", Some("couldn't communicate"), 0).value, 0.0);
         assert_eq!(upstream_sample("1.1.1.1", None, 0).value, 0.0);
+    }
+
+    #[test]
+    fn certificat_sans_mesure_de_validite() {
+        let tls: TlsStatus =
+            serde_json::from_str(r#"{"enabled":true,"not_after":"2026-11-04T00:00:00Z"}"#).unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-11-03T00:00:00Z").unwrap().to_utc();
+        let samples = tls_samples(&tls, now, 0);
+        assert!(value(&samples, "adguard_tls_valid").is_none());
+        assert_eq!(value(&samples, "adguard_tls_expiry_seconds"), Some(86_400.0));
     }
 
     #[test]
