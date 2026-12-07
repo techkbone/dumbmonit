@@ -210,9 +210,14 @@ pub fn samples(core: &Value, extras: &Extras, ts_ms: i64) -> Vec<Sample> {
     }
 
     let array = core.get("array").cloned().unwrap_or(Value::Null);
-    let state = text(&array, "state").unwrap_or("UNKNOWN");
-    out.push(flag("unraid_array_started", state == "STARTED", ts_ms));
-    out.push(g("unraid_array_state_info", 1.0).with_label("state", state.to_ascii_lowercase()));
+    let state = text(&array, "state");
+    if let Some(state) = state {
+        out.push(flag("unraid_array_started", state == "STARTED", ts_ms));
+    }
+    out.push(
+        g("unraid_array_state_info", 1.0)
+            .with_label("state", state.unwrap_or("unknown").to_ascii_lowercase()),
+    );
     if let Some(capacity) = array.pointer("/capacity/kilobytes") {
         let total = kib(capacity.get("total"));
         let used = kib(capacity.get("used"));
@@ -500,6 +505,20 @@ mod tests {
     }
 
     const NOW: i64 = 1_790_000_000_000; // 2026-09-21
+
+    #[test]
+    fn grappe_sans_mesure_de_son_etat() {
+        for array in [json!({}), json!({"state": 42}), json!({"state": " "})] {
+            let s = samples(&json!({"array": array}), &Extras::default(), NOW);
+            assert!(find(&s, "unraid_array_started", &[]).is_none());
+            assert_eq!(
+                find(&s, "unraid_array_state_info", &[]).unwrap().labels["state"],
+                "unknown"
+            );
+        }
+        let s = samples(&json!({"array": {"state": "STOPPED"}}), &Extras::default(), NOW);
+        assert_eq!(value(&s, "unraid_array_started", &[]), 0.0);
+    }
 
     #[test]
     fn grappe_disques_et_cache() {
